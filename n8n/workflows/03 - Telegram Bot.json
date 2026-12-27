@@ -1,0 +1,137 @@
+{
+  "name": "Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        0,
+        0
+      ],
+      "id": "a30bbc94-b84e-4c78-8bc9-4308f9b6d192",
+      "name": "Telegram Trigger",
+      "webhookId": "6f11960b-7961-4949-a674-ddb724f101e0",
+      "credentials": {
+        "telegramApi": {
+          "id": "pZj49aN8aZjM5dqQ",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.telegram_chat_id }}",
+        "text": "={{ ({\n    CONNECTED:\n        \"✅ Your Telegram account has been successfully connected!\",\n\n    ALREADY_CONNECTED:\n        \"✅ Your Telegram account is already connected.\",\n\n    ACCOUNT_CONFLICT:\n        \"⚠️ This Telegram account is already linked to another Job Hunter session.\",\n\n    WELCOME:\n        \"👋 Welcome to Multi-Agent Job Hunter! Open the application and generate a Telegram connection link.\",\n\n    INVALID_TOKEN:\n        \"⚠️ Your connection link is invalid or has expired. Please generate a new link.\"\n})[$json.status] ?? \"Something went wrong. Please try again.\" }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.3,
+      "position": [
+        672,
+        0
+      ],
+      "id": "27024711-2309-4368-aab8-af83101fbc7f",
+      "name": "Send a text message",
+      "webhookId": "c8c0da62-335d-474b-beaf-70398fb6ca8c",
+      "credentials": {
+        "telegramApi": {
+          "id": "pZj49aN8aZjM5dqQ",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const message = $input.first().json.message;\n\nif (!message || message.chat?.type !== \"private\") {\n  return [];\n}\n\nconst text = (message.text ?? \"\").trim();\n\nconst match = text.match(\n  /^\\/start(?:@\\w+)?\\s+([a-f0-9]{32})$/i\n);\n\nreturn [{\n  json: {\n    chat_id: String(message.chat.id),\n    username: message.from?.username ?? null,\n    token: match ? match[1] : \"\"\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "125f49d0-ea9f-4990-9a3b-ef965868c81e",
+      "name": "Extract Connection Data"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "\nWITH request AS (\n    SELECT\n        $1::bigint AS chat_id,\n        NULLIF($2::text, '') AS username,\n        NULLIF($3::text, '') AS token\n),\n\nexisting_connection AS (\n    SELECT\n        tc.user_id,\n        tc.is_active\n    FROM public.telegram_connections tc\n    CROSS JOIN request r\n    WHERE tc.telegram_chat_id = r.chat_id\n),\n\nvalid_token AS (\n    SELECT\n        t.id AS token_id,\n        t.user_id\n    FROM public.telegram_link_tokens t\n    JOIN public.users u\n        ON u.id = t.user_id\n    CROSS JOIN request r\n    WHERE t.token_hash = encode(\n        sha256(convert_to(r.token, 'UTF8')),\n        'hex'\n    )\n    AND t.used_at IS NULL\n    AND t.expires_at > NOW()\n    AND u.is_active = TRUE\n    FOR UPDATE OF t\n),\n\nsaved_connection AS (\n    INSERT INTO public.telegram_connections (\n        user_id,\n        telegram_chat_id,\n        telegram_username,\n        is_active,\n        connected_at\n    )\n    SELECT\n        vt.user_id,\n        r.chat_id,\n        r.username,\n        TRUE,\n        NOW()\n    FROM valid_token vt\n    CROSS JOIN request r\n    WHERE NOT EXISTS (\n        SELECT 1\n        FROM existing_connection ec\n        WHERE ec.user_id <> vt.user_id\n    )\n    ON CONFLICT (user_id)\n    DO UPDATE SET\n        telegram_chat_id = EXCLUDED.telegram_chat_id,\n        telegram_username = EXCLUDED.telegram_username,\n        is_active = TRUE,\n        connected_at = NOW()\n    RETURNING user_id\n),\n\nconsumed_token AS (\n    UPDATE public.telegram_link_tokens t\n    SET used_at = NOW()\n    FROM valid_token vt\n    JOIN saved_connection sc\n        ON sc.user_id = vt.user_id\n    WHERE t.id = vt.token_id\n    RETURNING t.id\n)\n\nSELECT\n    r.chat_id AS telegram_chat_id,\n    r.username AS telegram_username,\n\n    CASE\n        WHEN EXISTS (\n            SELECT 1\n            FROM existing_connection ec\n            CROSS JOIN valid_token vt\n            WHERE ec.user_id <> vt.user_id\n        )\n        THEN 'ACCOUNT_CONFLICT'\n\n        WHEN EXISTS (\n            SELECT 1 FROM existing_connection\n            WHERE is_active = TRUE\n        )\n        THEN 'ALREADY_CONNECTED'\n\n        WHEN EXISTS (\n            SELECT 1 FROM saved_connection\n        )\n        THEN 'CONNECTED'\n\n        WHEN r.token IS NULL\n        THEN 'WELCOME'\n\n        ELSE 'INVALID_TOKEN'\n    END AS status\n\nFROM request r;\n",
+        "options": {
+          "queryReplacement": "={{ [\n    $('Telegram Trigger').first().json.message.chat.id,\n    $('Telegram Trigger').first().json.message.from.username ?? \"\",\n    $('Telegram Trigger').first().json.message.text?.match(/^\\/start(?:@\\w+)?\\s+([a-f0-9]{32})$/i)?.[1] ?? \"\"\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        448,
+        0
+      ],
+      "id": "3951be0d-4cdd-458e-937e-4b2f2ef7b933",
+      "name": "Link Telegram Account",
+      "credentials": {
+        "postgres": {
+          "id": "TCSPjVv2OKkOZ24w",
+          "name": "Postgres account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Extract Connection Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Connection Data": {
+      "main": [
+        [
+          {
+            "node": "Link Telegram Account",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Link Telegram Account": {
+      "main": [
+        [
+          {
+            "node": "Send a text message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "a8cbbb73-334e-4ff4-b4da-8c479fc2bb6d",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "798786d22079bff981a85fc65bb36aefcf407a63413e79ba9e3822b122e64cb7"
+  },
+  "nodeGroups": [],
+  "id": "GtQUigWsfrRPrHQ4",
+  "tags": []
+}

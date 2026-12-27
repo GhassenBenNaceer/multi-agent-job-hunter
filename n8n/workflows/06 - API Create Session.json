@@ -1,0 +1,103 @@
+{
+  "name": "API Create Session",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "api/session",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        0
+      ],
+      "id": "02d3280b-d901-452e-a37a-9952a7a5b6e6",
+      "name": "Webhook",
+      "webhookId": "bf4e910a-5ca4-42b1-89c4-697f522df623",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "IZJZW3uqn1l1xAkB",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH generated_session AS (\n    SELECT\n        replace(gen_random_uuid()::text, '-', '')\n        || replace(gen_random_uuid()::text, '-', '')\n        AS session_token\n),\n\ncreated_user AS (\n    INSERT INTO public.users (\n        session_token_hash\n    )\n    SELECT\n        encode(\n            sha256(\n                convert_to(session_token, 'UTF8')\n            ),\n            'hex'\n        )\n    FROM generated_session\n\n    RETURNING id, created_at\n)\n\nSELECT\n    created_user.id AS user_id,\n    generated_session.session_token,\n    created_user.created_at\nFROM created_user\nCROSS JOIN generated_session;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        224,
+        0
+      ],
+      "id": "69d257c0-32e4-4cde-adba-6b7562c2da43",
+      "name": "Create session",
+      "credentials": {
+        "postgres": {
+          "id": "TCSPjVv2OKkOZ24w",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseCode": 201
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        448,
+        0
+      ],
+      "id": "37dd9718-27ae-4eb3-b0ff-741c9b5a849b",
+      "name": "Respond to Webhook"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Create session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create session": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "a138e8b3-f0c8-4153-8eb0-7c19504651ce",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "798786d22079bff981a85fc65bb36aefcf407a63413e79ba9e3822b122e64cb7"
+  },
+  "nodeGroups": [],
+  "id": "CcENTfsvQGEG55Fc",
+  "tags": []
+}

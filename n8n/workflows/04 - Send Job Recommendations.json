@@ -1,0 +1,159 @@
+{
+  "name": "Send Job Recommendations",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    u.user_id,\n    u.telegram_chat_id::text AS chat_id,\n    e.id AS execution_id,\n    e.statistics,\n\n    COALESCE(\n        (\n            SELECT jsonb_agg(\n                jsonb_build_object(\n                    'job_id', j.id,\n                    'title', j.title,\n                    'company', j.company,\n                    'application_url', j.application_url,\n                    'job_data', j.job_data,\n                    'compatibility_score', m.compatibility_score,\n                    'eligibility_status', m.eligibility_status,\n                    'rank', m.rank,\n                    'evaluation', m.evaluation_data\n                )\n                ORDER BY m.rank\n            )\n            FROM public.job_matches m\n            JOIN public.jobs j ON j.id = m.job_id\n            WHERE m.execution_id = e.id\n            AND m.user_id = u.user_id\n            AND m.selection_status = 'RECOMMENDED'\n            AND m.eligibility_status = 'PASS'\n            AND m.quality_review_status IN (\n                'APPROVED', 'CORRECTED'\n            )\n            AND NOT EXISTS (\n                SELECT 1\n                FROM public.notification_jobs nj\n                WHERE nj.user_id = u.user_id\n                AND nj.job_id = j.id\n            )\n        ),\n        '[]'::jsonb\n    ) AS recommendations\n\nFROM public.telegram_connections u\n\nJOIN public.search_executions e\n    ON e.user_id = u.user_id\n\nWHERE u.user_id = $1::uuid\nAND e.id = $2::uuid\nAND u.is_active = TRUE\nAND e.status = 'COMPLETED'\n\nAND NOT EXISTS (\n    SELECT 1\n    FROM public.notifications n\n    WHERE n.execution_id = e.id\n    AND n.channel = 'telegram'\n    AND n.status = 'SENT'\n);",
+        "options": {
+          "queryReplacement": "={{ [\n  $json.user_id,\n  $json.execution_id\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        448,
+        0
+      ],
+      "id": "850665b5-dd38-4461-936b-affee0b8ca4f",
+      "name": "Get Recommendations",
+      "credentials": {
+        "postgres": {
+          "id": "TCSPjVv2OKkOZ24w",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\n\nconst recommendations = data.recommendations ?? [];\nconst statistics = data.statistics ?? {};\n\nlet message = \"🚀 Multi-Agent Job Hunter\\n\";\nmessage += \"Your personalized job recommendations\\n\\n\";\n\nmessage += `🔍 Jobs evaluated: ${statistics.total_processed ?? 0}\\n`;\nmessage += `✅ New recommendations: ${recommendations.length}\\n`;\nmessage += `❓ Uncertain eligibility: ${statistics.total_uncertain ?? 0}\\n\\n`;\n\nconst deliveredJobIds = [];\n\nfunction shorten(value, maxLength) {\n  const text = String(value ?? \"\");\n  return text.length > maxLength\n    ? text.slice(0, maxLength - 3) + \"...\"\n    : text;\n}\n\nif (recommendations.length === 0) {\n  message += \"No new verified job recommendations were found in this search.\\n\\n\";\n  message += \"We only recommend positions that satisfy your mandatory eligibility criteria.\";\n} else {\n  for (const job of recommendations) {\n    const evaluation = job.evaluation ?? {};\n\n    const locations = job.job_data?.location_restrictions ?? [];\n\n    const matched = (evaluation.matched_requirements ?? [])\n      .slice(0, 3);\n\n    const concerns = (evaluation.concerns ?? [])\n      .slice(0, 1);\n\n    let section = `━━━━━━━━━━━━━━━━━━\\n\\n`;\n    section += `${job.rank ?? deliveredJobIds.length + 1}. ${shorten(job.title, 150)}\\n`;\n    section += `🏢 ${shorten(job.company ?? \"Unknown company\", 100)}\\n`;\n    section += `🌍 ${shorten(locations.join(\", \") || \"Location unspecified\", 150)}\\n`;\n    section += `📊 Compatibility: ${job.compatibility_score}/100\\n`;\n    section += `✅ Eligibility: ${job.eligibility_status}\\n\\n`;\n\n    if (matched.length) {\n      section += \"Why you match:\\n\";\n      for (const item of matched) {\n        section += `• ${shorten(item, 120)}\\n`;\n      }\n      section += \"\\n\";\n    }\n\n    if (concerns.length) {\n      section += `⚠️ ${shorten(concerns[0], 150)}\\n\\n`;\n    }\n\n    section += `🔗 Apply: ${job.application_url}\\n\\n`;\n\n    if (message.length + section.length > 3900) {\n      message += \"\\nMore results are available in your search history.\";\n      break;\n    }\n\n    message += section;\n    deliveredJobIds.push(job.job_id);\n  }\n}\n\nreturn [{\n  json: {\n    user_id: data.user_id,\n    chat_id: data.chat_id,\n    execution_id: data.execution_id,\n    message,\n    delivered_job_ids: deliveredJobIds\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "6e2bbf67-6073-4e80-93bc-deb3cb57b098",
+      "name": "Build Telegram Message"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "=\t{{ $json.message }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.3,
+      "position": [
+        896,
+        0
+      ],
+      "id": "2157e1b8-8378-4a01-ab04-5e7e7ba311eb",
+      "name": "Send Telegram Message",
+      "webhookId": "3ddad348-b955-4c3f-b6eb-0b4496d7c0bb",
+      "credentials": {
+        "telegramApi": {
+          "id": "pZj49aN8aZjM5dqQ",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH saved_notification AS (\n    INSERT INTO public.notifications (\n        user_id,\n        execution_id,\n        channel,\n        status,\n        message_content,\n        provider_message_id,\n        sent_at\n    )\n    VALUES (\n        $1::uuid,\n        $2::uuid,\n        'telegram',\n        'SENT',\n        $3::text,\n        $4::text,\n        NOW()\n    )\n    ON CONFLICT (execution_id, channel)\n    DO UPDATE SET\n        status = 'SENT',\n        message_content = EXCLUDED.message_content,\n        provider_message_id = EXCLUDED.provider_message_id,\n        sent_at = NOW()\n\n    RETURNING id, user_id\n),\n\nsaved_jobs AS (\n    INSERT INTO public.notification_jobs (\n        notification_id,\n        user_id,\n        job_id\n    )\n    SELECT\n        n.id,\n        n.user_id,\n        j.value::uuid\n    FROM saved_notification n\n    CROSS JOIN jsonb_array_elements_text(\n        $5::jsonb\n    ) AS j(value)\n\n    ON CONFLICT (user_id, job_id)\n    DO NOTHING\n\n    RETURNING id\n)\n\nSELECT\n    id AS notification_id,\n    user_id,\n    'SENT' AS status,\n    (SELECT COUNT(*) FROM saved_jobs) AS delivered_jobs\nFROM saved_notification;",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Build Telegram Message').first().json.user_id,\n  $('Build Telegram Message').first().json.execution_id,\n  $('Build Telegram Message').first().json.message,\n  String($json.result?.message_id ?? $json.message_id ?? \"\"),\n  JSON.stringify(\n    $('Build Telegram Message').first().json.delivered_job_ids\n  )\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "d00cbec0-2daa-489b-8b77-beecc65cad4a",
+      "name": "Save Notification",
+      "credentials": {
+        "postgres": {
+          "id": "TCSPjVv2OKkOZ24w",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        224,
+        0
+      ],
+      "id": "739ed2ff-1c73-46b6-8a2d-8b29aaed1ee1",
+      "name": "When Executed by Another Workflow"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Get Recommendations": {
+      "main": [
+        [
+          {
+            "node": "Build Telegram Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Telegram Message": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Telegram Message": {
+      "main": [
+        [
+          {
+            "node": "Save Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Get Recommendations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "6cf77091-3edf-494f-8d48-5a8e9b74b29b",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "798786d22079bff981a85fc65bb36aefcf407a63413e79ba9e3822b122e64cb7"
+  },
+  "nodeGroups": [],
+  "id": "ic1pTt7QBUWpZtzK",
+  "tags": []
+}

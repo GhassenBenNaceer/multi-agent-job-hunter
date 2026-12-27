@@ -1,0 +1,326 @@
+{
+  "name": "13 - API Schedule Configuration",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "api/schedule",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "40843467-1d50-4139-8b79-eeb7510f3d4e",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -752,
+        48
+      ],
+      "webhookId": "36ea8a52-7379-434e-8dac-33a32c3756c5",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "IZJZW3uqn1l1xAkB",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT (SELECT id FROM public.users WHERE session_token_hash = encode(sha256(convert_to($1::text, 'UTF8')), 'hex') AND is_active = TRUE) AS user_id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.headers['x-session-token'] ?? '' ] }}"
+        }
+      },
+      "id": "c3e5aa30-762e-4b0f-8dbf-94165997962c",
+      "name": "Validate Session",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -512,
+        48
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "TCSPjVv2OKkOZ24w",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a013c101-0000-4000-8000-000000000011",
+              "leftValue": "={{ $json.user_id ?? '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "dfb5cb6c-007e-4b98-95e1-2a5485788abc",
+      "name": "Valid Session?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -272,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const userId = $input.first().json.user_id;\nconst body = $('Webhook').first().json.body ?? {};\n\nconst timezone = body.timezone ?? 'UTC';\nconst deliveryTime = body.delivery_time ?? '09:00';\nconst activeDays = body.active_days ?? [1, 2, 3, 4, 5, 6, 7];\nconst isActive = body.is_active ?? false;\n\nlet error = null;\n\nif (typeof timezone !== 'string' || !timezone.trim()) {\n  error = 'Invalid timezone.';\n} else {\n  try {\n    new Intl.DateTimeFormat('en-US', {\n      timeZone: timezone\n    });\n  } catch {\n    error = 'Invalid timezone.';\n  }\n}\n\nif (\n  typeof deliveryTime !== 'string' ||\n  !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(deliveryTime)\n) {\n  error = 'Delivery time must use HH:MM format.';\n}\n\nif (\n  !Array.isArray(activeDays) ||\n  activeDays.length === 0 ||\n  !activeDays.every(\n    d => Number.isInteger(d) && d >= 1 && d <= 7\n  )\n) {\n  error = 'Active days must contain integers between 1 and 7.';\n}\n\nif (typeof isActive !== 'boolean') {\n  error = 'is_active must be a boolean.';\n}\n\nreturn [{\n  json: {\n    valid: error === null,\n    error,\n    user_id: userId,\n    timezone,\n    delivery_time: deliveryTime,\n    active_days: error\n      ? []\n      : [...new Set(activeDays)].sort((a, b) => a - b),\n    is_active: isActive\n  }\n}];"
+      },
+      "id": "55af39f3-a605-4d43-b9fc-221592d3f0ff",
+      "name": "Validate Schedule",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -32,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a013c101-0000-4000-8000-000000000012",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cc50efd5-1d22-40ea-ab2d-e4d56ec7bfd6",
+      "name": "Valid Schedule?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        208,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH input AS (\n    SELECT\n        $1::uuid AS user_id,\n        $2::text AS timezone,\n        $3::time AS delivery_time,\n        ARRAY(SELECT value::integer FROM jsonb_array_elements_text($4::jsonb)) AS active_days,\n        $5::boolean AS is_active\n), readiness AS (\n    SELECT i.*,\n        EXISTS(SELECT 1 FROM public.candidate_profiles p WHERE p.user_id = i.user_id) AS has_profile,\n        EXISTS(SELECT 1 FROM public.job_preferences p WHERE p.user_id = i.user_id) AS has_preferences,\n        EXISTS(SELECT 1 FROM public.telegram_connections t WHERE t.user_id = i.user_id AND t.is_active = TRUE) AS has_telegram,\n        EXISTS(SELECT 1 FROM pg_timezone_names z WHERE z.name = i.timezone) AS valid_timezone\n    FROM input i\n), calculated AS (\n    SELECT r.*,\n        CASE WHEN r.is_active AND r.valid_timezone THEN (\n            SELECT MIN(((NOW() AT TIME ZONE r.timezone)::date + d.day_offset + r.delivery_time) AT TIME ZONE r.timezone)\n            FROM generate_series(0,7) AS d(day_offset)\n            WHERE EXTRACT(ISODOW FROM ((NOW() AT TIME ZONE r.timezone)::date + d.day_offset))::integer = ANY(r.active_days)\n              AND (((NOW() AT TIME ZONE r.timezone)::date + d.day_offset + r.delivery_time) AT TIME ZONE r.timezone) > NOW()\n        ) ELSE NULL END AS next_run_at\n    FROM readiness r\n), saved AS (\n    INSERT INTO public.schedules (user_id, timezone, delivery_time, active_days, is_active, next_run_at)\n    SELECT user_id, timezone, delivery_time, active_days, is_active, next_run_at\n    FROM calculated\n    WHERE valid_timezone AND (NOT is_active OR (has_profile AND has_preferences AND has_telegram))\n    ON CONFLICT (user_id) DO UPDATE SET\n        timezone = EXCLUDED.timezone,\n        delivery_time = EXCLUDED.delivery_time,\n        active_days = EXCLUDED.active_days,\n        is_active = EXCLUDED.is_active,\n        next_run_at = EXCLUDED.next_run_at,\n        updated_at = NOW()\n    RETURNING user_id, timezone, delivery_time, active_days, is_active, next_run_at, last_run_at\n)\nSELECT\n    r.user_id,\n    r.has_profile,\n    r.has_preferences,\n    r.has_telegram,\n    r.valid_timezone,\n    EXISTS(SELECT 1 FROM saved) AS saved,\n    (SELECT to_jsonb(s) FROM saved s) AS schedule\nFROM readiness r;",
+        "options": {
+          "queryReplacement": "={{ [ $json.user_id, $json.timezone, $json.delivery_time, JSON.stringify($json.active_days), $json.is_active ] }}"
+        }
+      },
+      "id": "d3a68787-93b2-4488-a4d9-243903b5af1d",
+      "name": "Save Schedule",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        448,
+        -192
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "TCSPjVv2OKkOZ24w",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\n\nif (!data.saved) {\n  const missing = [];\n  if (!data.has_profile) missing.push('candidate_profile');\n  if (!data.has_preferences) missing.push('job_preferences');\n  if (!data.has_telegram) missing.push('telegram_connection');\n\n  return [{json: {\n    http_status: 400,\n    response: {\n      error: !data.valid_timezone ? 'Invalid timezone.' : 'Complete the required setup before enabling automation.',\n      missing_requirements: missing\n    }\n  }}];\n}\n\nreturn [{json: {\n  http_status: 200,\n  response: {\n    user_id: data.user_id,\n    schedule: data.schedule\n  }\n}}];"
+      },
+      "id": "ab4d9f44-8a94-4ac1-846a-1e8d6156a42e",
+      "name": "Format Schedule Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        688,
+        -192
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.response }}",
+        "options": {
+          "responseCode": "={{ $json.http_status }}"
+        }
+      },
+      "id": "2b63daa9-7b08-49ba-a632-6c2240deb221",
+      "name": "Return Schedule",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        928,
+        -192
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: $json.error } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "3ae313a4-2ce7-4724-8155-fc903e1ce41f",
+      "name": "Return 400",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        448,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'Invalid session' } }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "612caf1e-b839-46a8-8212-e862f921a6bb",
+      "name": "Return 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        -32,
+        224
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Session": {
+      "main": [
+        [
+          {
+            "node": "Valid Session?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Session?": {
+      "main": [
+        [
+          {
+            "node": "Validate Schedule",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Schedule": {
+      "main": [
+        [
+          {
+            "node": "Valid Schedule?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Schedule?": {
+      "main": [
+        [
+          {
+            "node": "Save Schedule",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return 400",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Schedule": {
+      "main": [
+        [
+          {
+            "node": "Format Schedule Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Schedule Response": {
+      "main": [
+        [
+          {
+            "node": "Return Schedule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "d24469b5-de6c-49bc-af52-e8da9d6c93c0",
+  "meta": {
+    "instanceId": "798786d22079bff981a85fc65bb36aefcf407a63413e79ba9e3822b122e64cb7"
+  },
+  "nodeGroups": [],
+  "id": "iWpJdPSE8OPa5jPg",
+  "tags": []
+}

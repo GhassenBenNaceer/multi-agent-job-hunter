@@ -1,0 +1,206 @@
+{
+  "name": "09 - API Get User Data",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "api/user",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "88b77e00-7091-4f82-90a0-7f519c774022",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -384,
+        0
+      ],
+      "webhookId": "b028cd1b-ead4-4112-9462-f4c2ff12d506",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "IZJZW3uqn1l1xAkB",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT (SELECT id FROM public.users WHERE session_token_hash = encode(sha256(convert_to($1::text, 'UTF8')), 'hex') AND is_active = TRUE) AS user_id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.headers['x-session-token'] ?? '' ] }}"
+        }
+      },
+      "id": "e1ad1206-e677-415d-9451-b1371f7fc644",
+      "name": "Validate Session",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -144,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "TCSPjVv2OKkOZ24w",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d901c101-0000-4000-8000-000000000009",
+              "leftValue": "={{ $json.user_id ?? '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0e8edfec-ca63-4d82-ac9d-98261838ace3",
+      "name": "Valid Session?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        96,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    u.id AS user_id,\n    u.created_at,\n    p.profile_data AS candidate_profile,\n    p.profile_version,\n    p.updated_at AS profile_updated_at,\n    jp.preferences_data AS job_preferences,\n    jsonb_build_object(\n        'connected', COALESCE(t.is_active, FALSE),\n        'username', CASE WHEN t.is_active THEN t.telegram_username ELSE NULL END,\n        'connected_at', CASE WHEN t.is_active THEN t.connected_at ELSE NULL END\n    ) AS telegram,\n    CASE WHEN s.id IS NULL THEN NULL ELSE jsonb_build_object(\n        'is_active', s.is_active,\n        'timezone', s.timezone,\n        'delivery_time', s.delivery_time,\n        'active_days', s.active_days,\n        'next_run_at', s.next_run_at,\n        'last_run_at', s.last_run_at\n    ) END AS schedule\nFROM public.users u\nLEFT JOIN public.candidate_profiles p ON p.user_id = u.id\nLEFT JOIN public.job_preferences jp ON jp.user_id = u.id\nLEFT JOIN public.telegram_connections t ON t.user_id = u.id\nLEFT JOIN public.schedules s ON s.user_id = u.id\nWHERE u.id = $1::uuid AND u.is_active = TRUE;",
+        "options": {
+          "queryReplacement": "={{ [ $json.user_id ] }}"
+        }
+      },
+      "id": "f0300436-e489-432d-af02-79b1f3365b85",
+      "name": "Get User Data",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        336,
+        -128
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "TCSPjVv2OKkOZ24w",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "f439a684-7502-4f3c-99b2-a79d195959fd",
+      "name": "Return User Data",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        576,
+        -128
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'Invalid session' } }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "836ea325-147d-4d2c-b5ec-3e83d048ed17",
+      "name": "Return 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        336,
+        160
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Session": {
+      "main": [
+        [
+          {
+            "node": "Valid Session?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Session?": {
+      "main": [
+        [
+          {
+            "node": "Get User Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get User Data": {
+      "main": [
+        [
+          {
+            "node": "Return User Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "5950fd09-8337-4cae-a5a0-4eb431fae8c8",
+  "meta": {
+    "instanceId": "798786d22079bff981a85fc65bb36aefcf407a63413e79ba9e3822b122e64cb7"
+  },
+  "nodeGroups": [],
+  "id": "Ymy7zG6lHXQVfTfZ",
+  "tags": []
+}

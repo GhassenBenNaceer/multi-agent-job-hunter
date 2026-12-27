@@ -1,0 +1,341 @@
+{
+  "name": "10 - API Job Search",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "api/search",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1bab0f90-e78a-4f10-ab8c-8d477b431b50",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -752,
+        48
+      ],
+      "webhookId": "6cc93c3b-c42c-4f4d-b4e0-5bbac5082e8f",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "IZJZW3uqn1l1xAkB",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT (SELECT id FROM public.users WHERE session_token_hash = encode(sha256(convert_to($1::text, 'UTF8')), 'hex') AND is_active = TRUE) AS user_id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.headers['x-session-token'] ?? '' ] }}"
+        }
+      },
+      "id": "fd8a8f75-4fec-4a42-99f4-c5e6fa6cb243",
+      "name": "Validate Session",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -512,
+        48
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "TCSPjVv2OKkOZ24w",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a010c101-0000-4000-8000-000000000011",
+              "leftValue": "={{ $json.user_id ?? '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "eab318fa-130b-46a1-b3de-82b65c9ebec2",
+      "name": "Valid Session?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -272,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    u.id AS user_id,\n    p.profile_data AS candidate_profile,\n    jp.preferences_data AS job_preferences,\n    'manual' AS trigger_type,\n    (p.id IS NOT NULL AND jp.id IS NOT NULL) AS ready\nFROM public.users u\nLEFT JOIN public.candidate_profiles p ON p.user_id = u.id\nLEFT JOIN public.job_preferences jp ON jp.user_id = u.id\nWHERE u.id = $1::uuid AND u.is_active = TRUE;",
+        "options": {
+          "queryReplacement": "={{ [ $json.user_id ] }}"
+        }
+      },
+      "id": "1bfdf86a-ec71-486a-ad6b-f48cf50d9587",
+      "name": "Get Search Input",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -32,
+        -64
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "TCSPjVv2OKkOZ24w",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a010c101-0000-4000-8000-000000000012",
+              "leftValue": "={{ $json.ready }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2e898cf3-4833-499f-b258-d811debebfba",
+      "name": "Ready for Search?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        208,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\nreturn [{json: {\n  user_id: data.user_id,\n  candidate_profile: data.candidate_profile,\n  job_preferences: data.job_preferences,\n  trigger_type: 'manual'\n}}];"
+      },
+      "id": "b3e8746d-8938-4ac5-83f3-77d7eb106705",
+      "name": "Prepare Search Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        -192
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SegwrW108Xo7ECxN",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/SegwrW108Xo7ECxN",
+          "cachedResultName": "02 - Job seach pipline"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "90c05fec-ef12-402f-9c0b-e7a4afb6ba07",
+      "name": "Call Job Search Pipeline",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        688,
+        -192
+      ]
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "a51989c5-3971-4d89-92c0-b99f30d4c404",
+      "name": "Return Search Results",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        928,
+        -192
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'Upload your CV and save job preferences before starting a search.' } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "d218dbb0-96e4-4c98-8ebe-0b32e2086017",
+      "name": "Return 400",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        448,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'Invalid session' } }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "ac875f25-524c-4dae-957e-753e71431e94",
+      "name": "Return 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        -32,
+        224
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Session": {
+      "main": [
+        [
+          {
+            "node": "Valid Session?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Session?": {
+      "main": [
+        [
+          {
+            "node": "Get Search Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Search Input": {
+      "main": [
+        [
+          {
+            "node": "Ready for Search?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ready for Search?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Search Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return 400",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Search Input": {
+      "main": [
+        [
+          {
+            "node": "Call Job Search Pipeline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Job Search Pipeline": {
+      "main": [
+        [
+          {
+            "node": "Return Search Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "608a3206-2c29-45b2-89ef-82aec879cfea",
+  "meta": {
+    "instanceId": "798786d22079bff981a85fc65bb36aefcf407a63413e79ba9e3822b122e64cb7"
+  },
+  "nodeGroups": [],
+  "id": "f54bMHMNCvXmJIqF",
+  "tags": []
+}

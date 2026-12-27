@@ -1,0 +1,232 @@
+{
+  "name": "08 - API Save Preferences",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "api/preferences",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "c6b21fe5-ed78-46dd-a434-01232b7eff47",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        320,
+        48
+      ],
+      "webhookId": "7471775b-7c0c-49cd-8f8a-e7607cc837e8",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "IZJZW3uqn1l1xAkB",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT (SELECT id FROM public.users WHERE session_token_hash = encode(sha256(convert_to($1::text, 'UTF8')), 'hex') AND is_active = TRUE) AS user_id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.headers['x-session-token'] ?? '' ] }}"
+        }
+      },
+      "id": "5b4618c9-a8e2-44ae-b90f-7c7ce2b30551",
+      "name": "Validate Session",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        560,
+        48
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "TCSPjVv2OKkOZ24w",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d801c101-0000-4000-8000-000000000009",
+              "leftValue": "={{ $json.user_id ?? '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3e5bfa0c-d9ee-478e-94e7-b68de835babe",
+      "name": "Valid Session?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        800,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const userId = $input.first().json.user_id;\nconst body = $('Webhook').first().json.body ?? {};\n\nfunction cleanArray(value) {\n  if (!Array.isArray(value)) return [];\n  return [...new Set(value.filter(v => typeof v === 'string').map(v => v.trim()).filter(Boolean))];\n}\n\nconst preferences = {\n  target_roles: cleanArray(body.target_roles),\n  target_regions: cleanArray(body.target_regions),\n  work_modes: cleanArray(body.work_modes),\n  employment_types: cleanArray(body.employment_types),\n  seniority: cleanArray(body.seniority),\n  minimum_salary: body.minimum_salary ?? null,\n  salary_currency: body.salary_currency ?? 'EUR',\n  requires_visa_sponsorship: body.requires_visa_sponsorship ?? null,\n  excluded_keywords: cleanArray(body.excluded_keywords)\n};\n\nif (preferences.target_roles.length === 0 || preferences.target_roles.length > 5) {\n  throw new Error('Provide between 1 and 5 target roles.');\n}\n\nif (preferences.target_regions.length === 0) {\n  throw new Error('At least one target region is required.');\n}\n\nif (preferences.minimum_salary !== null && (typeof preferences.minimum_salary !== 'number' || !Number.isFinite(preferences.minimum_salary) || preferences.minimum_salary < 0)) {\n  throw new Error('Invalid minimum salary.');\n}\n\nif (preferences.requires_visa_sponsorship !== null && typeof preferences.requires_visa_sponsorship !== 'boolean') {\n  throw new Error('Invalid visa sponsorship preference.');\n}\n\nreturn [{json: {user_id: userId, job_preferences: preferences}}];"
+      },
+      "id": "92cfa73b-f433-4d03-bd96-8d082d2b3e4a",
+      "name": "Validate Preferences",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO public.job_preferences (user_id, preferences_data)\nVALUES ($1::uuid, $2::jsonb)\nON CONFLICT (user_id)\nDO UPDATE SET preferences_data = EXCLUDED.preferences_data, updated_at = NOW()\nRETURNING user_id, preferences_data AS job_preferences, updated_at;",
+        "options": {
+          "queryReplacement": "={{ [ $json.user_id, JSON.stringify($json.job_preferences) ] }}"
+        }
+      },
+      "id": "dbddb389-fd24-416c-8319-20b4d2ae8ac3",
+      "name": "Save Preferences",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1280,
+        -80
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "TCSPjVv2OKkOZ24w",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "55876b94-8a8d-4308-877e-472c0eb3d605",
+      "name": "Return Preferences",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1520,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'Invalid session' } }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "ef70fad8-73c1-4246-82f4-1f1363ef8fc0",
+      "name": "Return 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1040,
+        208
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Session": {
+      "main": [
+        [
+          {
+            "node": "Valid Session?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Session?": {
+      "main": [
+        [
+          {
+            "node": "Validate Preferences",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Preferences": {
+      "main": [
+        [
+          {
+            "node": "Save Preferences",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Preferences": {
+      "main": [
+        [
+          {
+            "node": "Return Preferences",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "821c62e5-adde-4af8-9851-945e4d21e142",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "798786d22079bff981a85fc65bb36aefcf407a63413e79ba9e3822b122e64cb7"
+  },
+  "nodeGroups": [],
+  "id": "mf8JWW8MmIQwq1HE",
+  "tags": []
+}

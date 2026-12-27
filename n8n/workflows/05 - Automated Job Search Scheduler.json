@@ -1,0 +1,225 @@
+{
+  "name": "Automated Job Search Scheduler",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "2d6f28a9-05fb-4c12-a89f-046d0921ace6",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH due_schedules AS (\n    SELECT s.id\n    FROM public.schedules s\n\n    JOIN public.users u\n        ON u.id = s.user_id\n\n    JOIN public.candidate_profiles p\n        ON p.user_id = s.user_id\n\n    JOIN public.job_preferences jp\n        ON jp.user_id = s.user_id\n\n    JOIN public.telegram_connections t\n        ON t.user_id = s.user_id\n\n    WHERE s.is_active = TRUE\n    AND u.is_active = TRUE\n    AND t.is_active = TRUE\n    AND s.next_run_at <= NOW()\n    AND (\n        s.locked_until IS NULL\n        OR s.locked_until <= NOW()\n    )\n\n    ORDER BY s.next_run_at\n\n    LIMIT 5\n\n    FOR UPDATE OF s SKIP LOCKED\n),\n\nclaimed_schedules AS (\n    UPDATE public.schedules s\n    SET\n        locked_until = NOW() + INTERVAL '30 minutes',\n        updated_at = NOW()\n    FROM due_schedules d\n    WHERE s.id = d.id\n\n    RETURNING\n        s.id,\n        s.user_id,\n        s.timezone,\n        s.delivery_time,\n        s.active_days\n)\n\nSELECT\n    s.id AS schedule_id,\n    s.user_id,\n    s.timezone,\n    s.delivery_time,\n    s.active_days,\n    p.profile_data AS candidate_profile,\n    jp.preferences_data AS job_preferences,\n    'scheduled' AS trigger_type\n\nFROM claimed_schedules s\n\nJOIN public.candidate_profiles p\n    ON p.user_id = s.user_id\n\nJOIN public.job_preferences jp\n    ON jp.user_id = s.user_id;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        240,
+        0
+      ],
+      "id": "3590ec35-aa2c-4835-b9c4-f12789cb6415",
+      "name": "Get Due Users",
+      "credentials": {
+        "postgres": {
+          "id": "TCSPjVv2OKkOZ24w",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        448,
+        0
+      ],
+      "id": "f9b5b908-b01a-4443-a026-d948c84870de",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SegwrW108Xo7ECxN",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/SegwrW108Xo7ECxN",
+          "cachedResultName": "02 - Job seach pipline"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        672,
+        16
+      ],
+      "id": "a0c0b8bb-2af2-4326-9ae8-8c66fe3d0494",
+      "name": "Call Job Search Pipeline"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "ic1pTt7QBUWpZtzK",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/ic1pTt7QBUWpZtzK",
+          "cachedResultName": "Send Job Recommendations"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        880,
+        -16
+      ],
+      "id": "96ca08f9-fa37-4d61-878c-25c8b451185e",
+      "name": "Call 'Send Job Recommendations'",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE public.schedules s\n\nSET\n    last_run_at = NOW(),\n\n    next_run_at = (\n        SELECT MIN(\n            (\n                (NOW() AT TIME ZONE s.timezone)::date\n                + d.day_offset\n                + s.delivery_time\n            ) AT TIME ZONE s.timezone\n        )\n\n        FROM generate_series(0, 7) AS d(day_offset)\n\n        WHERE EXTRACT(\n            ISODOW FROM (\n                (NOW() AT TIME ZONE s.timezone)::date\n                + d.day_offset\n            )\n        )::integer = ANY(s.active_days)\n\n        AND (\n            (\n                (NOW() AT TIME ZONE s.timezone)::date\n                + d.day_offset\n                + s.delivery_time\n            ) AT TIME ZONE s.timezone\n        ) > NOW()\n    ),\n\n    locked_until = NULL,\n    updated_at = NOW()\n\nWHERE s.id = $1::uuid\n\nRETURNING\n    id AS schedule_id,\n    user_id,\n    last_run_at,\n    next_run_at,\n    locked_until;",
+        "options": {
+          "queryReplacement": "={{ [\n  $('Loop Over Items').item.json.schedule_id\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1120,
+        -16
+      ],
+      "id": "8464de17-fb5a-4ba5-a061-bad2208bc25f",
+      "name": "Update Next Run",
+      "credentials": {
+        "postgres": {
+          "id": "TCSPjVv2OKkOZ24w",
+          "name": "Postgres account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Due Users",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Due Users": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Call Job Search Pipeline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Job Search Pipeline": {
+      "main": [
+        [
+          {
+            "node": "Call 'Send Job Recommendations'",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 'Send Job Recommendations'": {
+      "main": [
+        [
+          {
+            "node": "Update Next Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Next Run": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "dc8274d3-4a74-41a8-a337-71017cb8c4fd",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "798786d22079bff981a85fc65bb36aefcf407a63413e79ba9e3822b122e64cb7"
+  },
+  "nodeGroups": [],
+  "id": "X4Um0ljbxNbme4ZA",
+  "tags": []
+}

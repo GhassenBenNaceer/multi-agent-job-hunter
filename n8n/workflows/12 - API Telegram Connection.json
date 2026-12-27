@@ -1,0 +1,231 @@
+{
+  "name": "12 - API Telegram Connection",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "api/telegram/connect",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "7468d500-4c6b-47fe-a57e-de32b47b4bbe",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -512,
+        0
+      ],
+      "webhookId": "96cf65ea-5c58-4e78-83f9-7e30f40c0deb",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "IZJZW3uqn1l1xAkB",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT (SELECT id FROM public.users WHERE session_token_hash = encode(sha256(convert_to($1::text, 'UTF8')), 'hex') AND is_active = TRUE) AS user_id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.headers['x-session-token'] ?? '' ] }}"
+        }
+      },
+      "id": "737e90f5-5099-453c-b070-aff82363485b",
+      "name": "Validate Session",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -272,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "TCSPjVv2OKkOZ24w",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a012c101-0000-4000-8000-000000000009",
+              "leftValue": "={{ $json.user_id ?? '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cbe6d6cd-e1ab-4d8a-aad5-48f9df081e39",
+      "name": "Valid Session?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -32,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH invalidated_tokens AS (\n    UPDATE public.telegram_link_tokens\n    SET used_at = NOW()\n    WHERE user_id = $1::uuid\n      AND used_at IS NULL\n      AND expires_at > NOW()\n    RETURNING id\n), generated_token AS (\n    SELECT replace(gen_random_uuid()::text, '-', '') AS token\n), saved_token AS (\n    INSERT INTO public.telegram_link_tokens (user_id, token_hash, expires_at)\n    SELECT $1::uuid,\n           encode(sha256(convert_to(token, 'UTF8')), 'hex'),\n           NOW() + INTERVAL '15 minutes'\n    FROM generated_token\n    RETURNING user_id, expires_at\n)\nSELECT s.user_id, g.token, s.expires_at\nFROM saved_token s\nCROSS JOIN generated_token g;",
+        "options": {
+          "queryReplacement": "={{ [ $json.user_id ] }}"
+        }
+      },
+      "id": "3ac4358e-f9e3-4b2c-b1a6-e20a2767a8db",
+      "name": "Generate Telegram Link Token",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        208,
+        -128
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "TCSPjVv2OKkOZ24w",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\n\nconst botUsername = 'MultiAgentJobHunter_bot';\n\nconst username = botUsername.replace(/^@/, '').trim();\n\nreturn [{\n  json: {\n    user_id: data.user_id,\n    connection_url: `https://t.me/${username}?start=${data.token}`,\n    expires_at: data.expires_at,\n    expires_in_minutes: 15\n  }\n}];"
+      },
+      "id": "c6f9ab3c-2dd1-41d5-b928-ba5b2b4c3643",
+      "name": "Build Telegram Connection Link",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        -128
+      ]
+    },
+    {
+      "parameters": {
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "5fa7d278-e7ed-4293-8d24-60c357b224df",
+      "name": "Return Connection Link",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        688,
+        -128
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'Invalid session' } }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "5a94d7ce-21e7-46f8-b9fc-e2747733840f",
+      "name": "Return 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        208,
+        160
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Session": {
+      "main": [
+        [
+          {
+            "node": "Valid Session?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Session?": {
+      "main": [
+        [
+          {
+            "node": "Generate Telegram Link Token",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Telegram Link Token": {
+      "main": [
+        [
+          {
+            "node": "Build Telegram Connection Link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Telegram Connection Link": {
+      "main": [
+        [
+          {
+            "node": "Return Connection Link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "e1f427f0-fe5f-4dbf-b868-0446c664404a",
+  "meta": {
+    "instanceId": "798786d22079bff981a85fc65bb36aefcf407a63413e79ba9e3822b122e64cb7"
+  },
+  "nodeGroups": [],
+  "id": "M0bT92HXR5ZHzi8K",
+  "tags": []
+}
